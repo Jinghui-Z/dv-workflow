@@ -1,0 +1,4 @@
+interface:
+  display_name: "DV Workflow"
+  short_description: "riscv-dv generation, extension and debug workflow"
+  default_prompt: "Use $dv-workflow to generate or replay riscv-dv tests through the required generator, GNU, and Spike acceptance flow, develop targets or architecture extensions, and diagnose stage failures while preserving the exact configuration and evidence."
