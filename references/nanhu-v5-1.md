@@ -31,6 +31,12 @@ Use separate output directories and compile caches for modes:
 
 The Sv48 and Bare defines are mutually exclusive. Bare does not validate Svinval, Svpbmt or Svade behavior.
 
+## Native self-checks and physical placement
+
+Read [native-directed.md](native-directed.md) when adding a directed case or running the random mix. The standalone testlist is `yaml/nanhu_directed.yaml`. Enabled entries supply automatic candidates in `yaml/big_random_feature_matrix.yaml` under `nanhu_big_random_checked`. Explicit stream lists select a closed set. Check the per-program SV eligibility log and Spike completion reports.
+
+With `+enable_random_phys_layout=1`, the dispatcher stays at `0x80000000`. The main text and writable data move independently of the boot address. Keep the raw loader address fixed and hand off `asm_test/*.phys-layout.json` with each binary. Use the standard linker, one hart, Sv39 or Sv48, data pages and MPRV=0. Leave it off for bare programs, PMP or page-table exception injection. Physical randomization supports M/S/U and random boot. S/U programs map low virtual addresses to `0x80000000 + VA` within the first 4 MiB. The checked streams themselves still require M-mode.
+
 ## Recommended Command
 
 ```bash
@@ -56,7 +62,7 @@ This runs the UVM instruction generator, GNU toolchain and Spike. It does not ru
 
 ## Testlist Shape
 
-The current list has 16 entries: 14 enabled smoke tests, plus two entries at `iterations: 0`.
+The target smoke list `target/nanhu_v5_1/testlist.yaml` has 16 entries: 14 enabled smoke tests, plus two entries at `iterations: 0`.
 
 - Enabled families: base, scalar extensions, scalar crypto, strict Zbkc, Svinval/Svpbmt, Svade, STVAL delegation, CSR/invalid CSR, Sscofpmf, stateen, Vector/Zvbb, S-mode Vector and Debug ROM.
 - `nanhu_v5_1_scalar_encoding_unit`: generator assertion test only; its `riscv_scalar_ext_encoding_test` generator is recognized as generator-only and does not produce `.S/.o/.bin`, so use `--steps gen` in both preflight and `run.py`.
@@ -97,7 +103,8 @@ Provide all of the following:
 ```text
 git revision and dirty diff identity
 full run.py command and generator seed.yaml
-ELF plus raw binary
+ELF plus raw binary and, if enabled, *.phys-layout.json
+Native check completion reports, including skipped injections
 ELF entry/_start and binary load address (default 0x80000000)
 target mode (Sv39/Sv48/Bare), VLEN/ELEN and hart count
 signature/MMIO addresses and responder ownership

@@ -8,6 +8,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -177,6 +178,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--start-seed", "--start_seed", type=int)
     parser.add_argument("--seed-yaml", "--seed_yaml", help="prior seed.yaml")
     parser.add_argument("--cmp-opts", "--cmp_opts", default="")
+    parser.add_argument("--sim-opts", "--sim_opts", default="",
+                        help="global run.py --sim_opts, including NanHu generator plusargs")
     parser.add_argument("--isa", default="")
     parser.add_argument("--mabi", default="")
     parser.add_argument("--co", action="store_true", help="generator compile-only")
@@ -772,6 +775,110 @@ def validate_compare_inputs(
         )
 
 
+def check_directed_catalog(
+    python: str, repo: Path, required: set[str], report: Report
+) -> None:
+    """Use the same parser, catalog and interpreter as the selected runner."""
+    probe = """
+import json
+from pathlib import Path
+import yaml
+from scripts.directed_catalog import catalog_streams
+catalog = Path("yaml/nanhu_directed.yaml")
+print(json.dumps(catalog_streams(yaml.safe_load(catalog.read_text(encoding="utf-8")))))
+"""
+    try:
+        result = subprocess.run(
+            [python, "-B", "-c", probe], cwd=repo, text=True,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=20, check=False,
+        )
+        if result.returncode:
+            raise ValueError((result.stderr.strip() or "catalog probe failed").splitlines()[-1])
+        streams = json.loads(result.stdout)
+        if not isinstance(streams, list) or not streams or not all(isinstance(s, str) for s in streams):
+            raise ValueError("expected a nonempty stream list")
+    except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+        report.error("NANHU_CATALOG", "Cannot load yaml/nanhu_directed.yaml: {}".format(exc))
+        return
+    missing = required.difference(streams)
+    if missing:
+        report.error("NANHU_CATALOG_MISSING", "Enable standalone cases in yaml/nanhu_directed.yaml for "
+                     + ", ".join(sorted(missing)))
+    report.info("NANHU_CATALOG", "Enabled before per-program SV filtering: " + ", ".join(streams))
+
+
+def check_nanhu_directed(
+    args: argparse.Namespace, selected: list[dict[str, Any]], bare: bool, report: Report
+) -> None:
+    repo = Path(args.repo).expanduser().resolve()
+    catalog = (repo / "yaml/nanhu_directed.yaml").resolve()
+    check_catalog = False
+    required: set[str] = set()
+    for entry in selected:
+        if "gen_test" not in entry:
+            continue
+        name = entry["test"]
+        # UVM get_arg_value takes the first match. Global sim_opts precede
+        # gen_opts in run.py and the short aliases are applied last in SV.
+        opts: dict[str, str] = {}
+        tokens = (args.sim_opts + " " + str(entry.get("gen_opts", ""))).split()
+        for token in tokens:
+            if token.startswith("+") and "=" in token:
+                key, value = token[1:].split("=", 1)
+                opts.setdefault(key, value)
+        if "+enable_random_directed_instr" in tokens:
+            opts.setdefault("enable_random_directed_instr", "1")
+        auto = opts.get("random_directed_instr", opts.get("enable_random_directed_instr")) == "1"
+        random_boot = opts.get("random_boot_mode", opts.get("enable_random_boot_mode")) == "1"
+        explicit = [value.split(",")[0] for key, value in opts.items()
+                    if re.fullmatch(r"(?:directed_instr|stream_name)_\d+", key)]
+        checked = {s for s in explicit if s.startswith("riscv_checked_")}
+        process = "riscv_process_switch_stream" in explicit
+        primary = entry.get("check_primary_stream", False)
+        standalone = entry.get("_source") == str(catalog)
+        automatic = auto and not explicit and opts.get("no_directed_instr") != "1"
+        if automatic or standalone or primary:
+            check_catalog = True
+        if primary:
+            required.update(checked)
+            if len(explicit) != 1 or len(checked) != 1 or "directed_instr_0" not in opts:
+                report.error("NANHU_PRIMARY", name + " must select one checked +directed_instr_0")
+        for field in ("min_checked_hits", "min_process_switch_hits"):
+            if field in entry and not valid_iteration_count(entry[field]):
+                report.error("NANHU_MIN_HITS", name + " requires an integer >= 0 for " + field)
+        needs_checked = primary or positive_iteration_count(entry.get("min_checked_hits"))
+        needs_process = positive_iteration_count(entry.get("min_process_switch_hits"))
+        single_hart = (opts.get("num_of_harts", "1") == "1" and opts.get("set_mstatus_mprv") != "1"
+                       and opts.get("bare_program_mode") != "1")
+        fixed_m = single_hart and opts.get("boot_mode", "m") == "m" and not random_boot
+        if opts.get("enable_random_phys_layout") == "1":
+            if (not single_hart or bare or opts.get("no_data_page") == "1" or
+                    opts.get("enable_page_table_exception", "0") != "0" or
+                    opts.get("enable_random_pmp_exception") == "1"):
+                report.error("NANHU_LAYOUT", name + " needs Sv39/Sv48, one hart, MPRV=0, data pages, "
+                             "no bare program, no PMP and no page-table exception injection")
+            else:
+                report.info("NANHU_LAYOUT", name + " keeps _start at 0x80000000; inspect asm_test/*.phys-layout.json")
+        if not (checked or process or needs_checked or needs_process):
+            continue
+        if (not fixed_m or opts.get("enable_interrupt") == "1" or
+                opts.get("enable_nanhu_nmi_handler") == "1" or opts.get("enable_random_pmp_exception") == "1" or
+                (bare and (process or needs_process)) or
+                ((checked or needs_checked) and (opts.get("no_load_store") == "1" or opts.get("no_data_page") == "1"))):
+            report.error("NANHU_DIRECTED_CONFIG", name + " has incompatible native stream settings; "
+                         "check M boot, memory, MPRV, IRQ/NMI and PMP")
+        if ("riscv_checked_vector_stream" in checked and
+                (opts.get("enable_vector_extension") != "1" or opts.get("use_vector_1_0") != "1")):
+            report.error("NANHU_DIRECTED_VECTOR", name + " needs +enable_vector_extension=1 +use_vector_1_0=1")
+        if (opts.get("no_directed_instr") == "1" or
+                (auto and opts.get("random_directed_instr_ratio") == "0") or
+                (needs_checked and not (checked or automatic)) or
+                (needs_process and not (process or automatic))):
+            report.error("NANHU_DIRECTED_DISABLED", name + " cannot inject the required native stream")
+    if check_catalog:
+        check_directed_catalog(args.python, repo, required, report)
+
+
 def check_nanhu(
     args: argparse.Namespace, stages: list[str], selected: list[dict[str, Any]], report: Report
 ) -> None:
@@ -785,7 +892,9 @@ def check_nanhu(
         report.error("NANHU_MODE_CONFLICT", "Sv48 and Bare compile defines are mutually exclusive")
     mode = "Bare" if bare else "Sv48" if sv48 else "Sv39"
     report.info("NANHU_MODE", "NanHu generator mode: {}; use an output/cache unique to this mode".format(mode))
-    if any("vector" in entry.get("test", "") for entry in selected):
+    check_nanhu_directed(args, selected, bare, report)
+    if any("vector" in entry.get("test", "") or "+enable_vector_extension=1" in
+           (args.sim_opts + " " + str(entry.get("gen_opts", ""))).split() for entry in selected):
         report.warning("NANHU_VECTOR_ASSUMPTION", "target VLEN=128, ELEN=64 and MAX_LMUL=8 must be confirmed against RTL; smoke disables segment coverage")
     signature_tests = [
         entry["test"] for entry in selected

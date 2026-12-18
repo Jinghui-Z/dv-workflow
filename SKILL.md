@@ -1,6 +1,6 @@
 ---
 name: dv-workflow
-description: riscv-dv 用例生成、Spike 验收、扩展开发与失败定位 workflow；ELF 用例默认要求显式 `--iss spike` preflight 和执行。必须触发：运行或重放 riscv-dv 随机用例，新增/修改 target、testlist、generator test、指令/CSR/特权态/Vector 扩展，排查 Python/PyYAML、模拟器编译、UVM randomization、GCC/assembler、Spike/其它 ISS 或 ISS compare 失败，以及 NanHu nanhu_v5_1 用例生成与集成检查。不触发：hyptest 的 ai_test_cases/manual_test_cases/test_point 工作使用 hyptest-workflow；已有 FSDB/VCD/FST 的纯波形分析使用 waveform-debug；纯 RISC-V 知识问答、通用代码 review 或不涉及 riscv-dv 的 RTL debug。
+description: riscv-dv 用例生成、Spike 验收、扩展开发与失败定位 workflow；ELF 用例默认要求显式 `--iss spike` preflight 和执行。必须触发：运行或重放 riscv-dv 随机用例，新增/修改 target、testlist、generator test、指令/CSR/特权态/Vector 扩展，新增原生自检定向流、移植 Hypertest 场景到 DV、配置大随机候选和随机物理布局，排查 Python/PyYAML、模拟器编译、UVM randomization、GCC/assembler、Spike/其它 ISS 或 ISS compare 失败，以及 NanHu nanhu_v5_1 用例生成与集成检查。不触发：hyptest 的 ai_test_cases/manual_test_cases/test_point 工作使用 hyptest-workflow；已有 FSDB/VCD/FST 的纯波形分析使用 waveform-debug；纯 RISC-V 知识问答、通用代码 review 或不涉及 riscv-dv 的 RTL debug。
 ---
 
 # DV Workflow
@@ -31,7 +31,8 @@ description: riscv-dv 用例生成、Spike 验收、扩展开发与失败定位 
 - 运行或重放用例：读 `references/repo-layout.md` 和 `references/generation-workflow.md`。
 - 只分析已有失败日志：先读 `references/debug-workflow.md`；仅当阶段/产物归属不清时补读 `references/repo-layout.md`，需要构造复现命令时再读 `references/generation-workflow.md`。
 - 新增/修改 target、test、指令或架构能力：读 `references/repo-layout.md` 和 `references/extension-development.md`；进入生成验证时再读 `references/generation-workflow.md`。
-- 涉及 `nanhu_v5_1`：在上述任务资料之外必须读 `references/nanhu-v5-1.md`。
+- 涉及 `nanhu_v5_1` 时补读 `references/nanhu-v5-1.md`。
+- 开发、运行或调试 NanHu 定向流、大随机、Hypertest 原生移植或随机物理布局时，读 `references/native-directed.md`。
 
 ## Source Priority
 
@@ -75,6 +76,12 @@ description: riscv-dv 用例生成、Spike 验收、扩展开发与失败定位 
 - `allow_iss_illegal_instr: 1` 不是 `no_iss`，只能用于明确验证 custom、trigger 或 context CSR trap 的 entry，并且必须同时提供非空 `iss_allowed_illegal_csrs` 12-bit 地址列表。runner 从每条 illegal trap 的下一行读取 `tval`，解码 CSR 指令并逐地址匹配；非 CSR illegal、未列出的 CSR、缺失 `tval` 和重复结束 marker 仍失败。该 entry 的 `description`（或 `iss_illegal_reason`）还必须点名 CSR、原因和预期 trap；preflight 对合规配置报 `SPIKE_ILLEGAL_CSR_ALLOWLIST`，而不是关闭严格检查。命令仍必须包含 `--steps gen,gcc_compile,iss_sim --iss spike`。
 - NanHu 普通生成程序若出现 illegal trap，只允许固定结束字 `0x0005006b` 对应的一次，且紧随 trap 的 `tval` 必须为 `0x0005006b`。其它 illegal、缺失/错误 `tval` 或多次 trap 都是 ISS 失败；CSR 兼容性例外也必须按上一条规则显式声明，不能省略 Spike。
 
+### NanHu 定向用例
+
+- 每次新增 NanHu DV 定向用例，都在 `yaml/nanhu_directed.yaml` 追加条目。实现可复用的原生自检流，启用后由 `run.py` 自动加入大随机的候选池，保留原有普通流和历史用例。无需手工维护第二份候选名单。
+- 使用现有 `+directed_instr_0=<class>,N` 接口。按场景校验 ISA、启动特权、异常、存储范围和状态恢复。新增流先独立生成，再用 `nanhu_big_random_checked` 混跑，从 Spike 的逐流命中报告确认实际执行。若有特殊前提，在 SV 设置候选条件并使用兼容的自动混跑配置。
+- 用例需要外部注入或不可恢复的状态时，记录适用环境和验证边界，先隔离执行。允许安全混跑后再启用对应的自动候选。报告静态注入数、已完成数、跳过数及物理布局记录，不把候选名单当作覆盖证据。
+
 ### Editing Discipline
 
 - 修改前搜索相同 group、instruction、CSR、plusarg 和 test pattern，遵循当前 fork 的注册与命名方式。
@@ -96,7 +103,7 @@ description: riscv-dv 用例生成、Spike 验收、扩展开发与失败定位 
      --seed <seed> --output <new-output>
    ```
 
-   将实际 seed、iterations、ISS 以及脚本支持的 `cmp_opts`、ISA、ABI 一并传入。`sim_opts/gcc_opts/iss_opts` 不属于 preflight 接口，仍须记录并在实际 `run.py` 命令中保持一致。preflight 有 error 时先修环境/配置，不启动昂贵回归。
+   将实际 testlist、seed、iterations、batch size、ISS 以及脚本支持的 `cmp_opts`、`sim_opts`、ISA、ABI 一并传入。`gcc_opts/iss_opts` 不属于 preflight 接口，仍须记录并在实际 `run.py` 命令中保持一致。preflight 有 error 时先修环境/配置，不启动昂贵回归。
 4. **运行最小验收**：单 test、单 iteration、固定 seed、新输出目录，正常命令固定为 `python3 run.py --target <target> --test <test> --steps gen,gcc_compile,iss_sim --iss spike --iss_timeout <seconds> --seed <seed> --output <new-output>`。即使 testlist 使用 `allow_iss_illegal_instr: 1`，也必须保留 `--iss spike` 并审阅该 test 的声明 CSR 与 Spike log。
 5. **单阶段定位**：只有明确的 `--co` compile-only、真正不生成 ELF 的 generator-only test，或带 `--skip-spike-check` 的诊断可以缩短阶段。诊断结果必须带 warning，修复后仍要回到完整 GNU/Spike 链路。需要审查展开命令时使用 `run.py --debug <command-log>`；该模式只写命令，不执行。
 6. **定位失败**：

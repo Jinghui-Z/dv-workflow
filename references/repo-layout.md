@@ -36,6 +36,10 @@ For a positive-iteration selection that produces ELF files, the workflow accepta
 | `run.py` | CLI, target defaults, stage dispatch, seeds, GCC/ISS commands | runner behavior or new predefined target |
 | `scripts/lib.py` | YAML, subprocess and regression-list helpers | dependency/process/list parsing bug |
 | `yaml/simulator.yaml` | simulator compile and run templates | add/fix simulator integration |
+| `yaml/nanhu_directed.yaml`, `scripts/directed_catalog.py` | standalone NanHu cases and automatic candidate selection | register a native stream once |
+| `yaml/big_random_feature_matrix.yaml` | NanHu random profiles | test compatible combinations |
+| `src/riscv_checked*_instr_lib.sv`, `scripts/checked_stream_validation.py` | native self-checks and their Spike evidence | add a case, validate executed checks |
+| `scripts/physical_layout.py` | randomized ELF and binary address validation | inspect per-program placement |
 | `yaml/iss.yaml` | ISS command templates and required env vars | add/fix ISS integration |
 | `target/<target>/riscv_core_setting.sv` | XLEN, ISA groups, privilege, MMU, CSR, interrupt, vector parameters | architecture profile |
 | `target/<target>/testlist.yaml` | named tests, iterations, plusargs, GNU options, skip flags | regression intent |
@@ -65,6 +69,9 @@ Current runner behavior is the contract. Common consumed fields:
 | `gen_opts` | per-test generator runtime plusargs |
 | `gcc_opts` | per-test GNU compile/link options |
 | `iss_opts` | per-test ISS options |
+| `iss_isa` | per-entry ISA override for the ISS |
+| `min_checked_hits`, `check_primary_stream` | require completed native checks on Spike, optionally scoped to the sole primary stream |
+| `min_process_switch_hits`, `min_hypertest_hits` | separate completion thresholds for process-switch and Hypertest injections |
 | `no_gcc: 1` | skips GNU compile |
 | `no_iss: 1` | makes `run.py` skip ISS simulation; the workflow blocks it for positive-iteration ELF acceptance |
 | `allow_iss_illegal_instr: 1` | keeps strict Spike checking active but permits decoded CSR illegal traps only for addresses in the required `iss_allowed_illegal_csrs` list; preflight also requires the reason |

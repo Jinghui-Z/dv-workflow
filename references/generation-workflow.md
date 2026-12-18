@@ -39,7 +39,7 @@ python3 "$DV_WORKFLOW_SKILL_HOME/scripts/dv_preflight.py" \
 ```
 
 Exit code `0` means no blocking error; warnings still require review. Add `--json` for machine-readable output.
-The preflight CLI does not mirror every `run.py` option. Keep `sim_opts`, per-test `gcc_opts/iss_opts` and other unmodeled options in the reproduction record and preserve them in the actual run.
+Pass the same `--testlist` and global `--sim_opts` to both commands. The NanHu checks inspect relevant plusargs in `sim_opts` and `gen_opts`. Keep `gcc_opts/iss_opts` and other unmodeled options in the reproduction record and preserve them in the actual run.
 
 ### Scoped CSR illegal traps
 
